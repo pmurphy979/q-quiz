@@ -4,7 +4,7 @@ Quiz server
 How to use:
 1. Host loads this script in a q session and shares the window in a Teams call / meeting room screen
    e.g. q quiz_server.q -p 9715
-2. Host connects from their own private q session with the secret password
+2. Host connects from their own private q session with the secret password (see below)
    e.g. h:hopen `::9715:Alice:password
 3. Contestants connect from their own private q sessions
    e.g. h:hopen `::9715:Bob
@@ -22,6 +22,9 @@ How to use:
 
 \c 100 1000
 
+// Set this with e.g. raze string md5 "my secret password"
+.quiz.hostPassword:"06405446f73ec9a2d6dc70f1289a18ba";
+
 // Get port or set it to a default value
 if[0i=.quiz.port:system "p";
     system "p ", string .quiz.port:9715i];
@@ -37,11 +40,11 @@ if[0i=.quiz.port:system "p";
 
 // Host and contestants join with hopen
 .z.pw:{[name;password]
-    // Names must have at least 3 characters
+    // Names must have at least 2 characters
     if[2>count string name;
         :0b];
     // Quiz host connects with a secret password and has no .z.pg/.z.ps restrictions
-    if["06405446f73ec9a2d6dc70f1289a18ba" ~ raze string md5 password;
+    if[.quiz.hostPassword ~ raze string md5 password;
         if[name in key .quiz.hosts;
             :0b];
         `.quiz.hosts upsert `name`handle!(name;.z.w);
@@ -65,16 +68,16 @@ if[0i=.quiz.port:system "p";
         delete from `.quiz.contestants where handle=h];
     };
 
-// Host fills this up incrementally
-// Define a row with generic nulls for columns with mixed types
+// Host fills this incrementally by calling askQuestion
+// Start with a dummy row with generic nulls for columns with mixed types
 .quiz.questions:([questionNumber:1#0N] text:enlist""; answerTypes:enlist`short$(); expAnswer:1#(::); checkFunction:1#(::));
 
 /
 Host calls this to ask a question
 args:
-  text: Question string to display on the server and each contestant's console
-  answerTypes: Atom or list of allowable data types for contestant answers
-  expAnswer: Correct/model answer displayed by showAnswer and passed to checkFunction (can be any data type)
+  text: Question string to display on the server and each contestant's console; recommended max width is ~100
+  answerTypes: Atom or list of allowable data types for contestant answers; use an empty list for no restriction
+  expAnswer: Correct/model answer displayed by showAnswer and passed to checkFunction; can be any data type
   checkFunction: Lambda that takes two arguments:
       expAnswer
       answers: list of answers given by contestants
@@ -99,16 +102,31 @@ askQuestion:{[args]
     .quiz.blockAnswers:0b;
     };
 
-// Contestants fill this up incrementally
-// Answers logged against name in case user gets disconnected and rejoins with a different handle
-.quiz.answers:([questionNumber:1#0N; name:1#`] answer:1#(::); correct:1#0b);
+// Host can call this to undo the last askQuestion call
+// e.g. if there was a mistake in the question or the same question was asked twice
+unaskQuestion:{[]
+    if[.quiz.blockAnswers;
+        neg[.z.w](-1;"unaskQuestion can only be called after calling askQuestion");
+        :()];
+    .quiz.blockAnswers:1b;
+    delete from `.quiz.questions where questionNumber=.quiz.questionNumber;
+    delete from `.quiz.answers where questionNumber=.quiz.questionNumber;
+    .quiz.questionNumber-:1;
+    -1 text:"\n\nWoops... Ignore that.\n\n";
+    exec neg[handle] @\: (-1;text) from .quiz.contestants;
+    };
 
-// Contestants call this
+// Contestants add answers here by calling the answer function
+// Answers are logged against name in case user gets disconnected and rejoins with a different handle
+// correct and streak are calculated when the host calls the showAnswer function
+.quiz.answers:([questionNumber:1#0N; name:1#`] answer:1#(::); correct:1#0b; streak:1#0N);
+
+// Contestants call this (they can call it multiple times to change their answer)
 answer:{[ans]
     if[.quiz.blockAnswers;
         neg[.z.w](-1;"Sorry, not taking answers right now!");
         :()];
-    if[not type[ans] in .quiz.questions[.quiz.questionNumber;`answerTypes];
+    if[(not type[ans] in types) and count types:.quiz.questions[.quiz.questionNumber;`answerTypes];
         neg[.z.w](-1;"Wrong data type! Please try again.");
         :()];
     `.quiz.answers upsert `questionNumber`name`answer!(.quiz.questionNumber;(.quiz.contestants?.z.w)`name;ans);
@@ -117,30 +135,65 @@ answer:{[ans]
     -1 (string nAnswers), " answer", $[1=nAnswers;"";"s"], " received";
     };
 
+// Increasingly drastic congratulations for right answers
+.quiz.streaks:(
+    "Correct!";
+    "Two in a row!";
+    "You're on a roll!";
+    "You're sucking diesel!";
+    "You're on fire!")
+
+// Cliche motivational phrases for wrong answers
+.quiz.motivators:(
+    "Better luck next time!";
+    "What doesn't kill you makes you stronger";
+    "Live, laugh, love";
+    "You miss 100% of the shots you don't take";
+    "Keep calm and carry on";
+    "Shoot for the moon - even if you miss, you'll land among the stars";
+    "Everything happens for a reason";
+    "If life gives you lemons, make lemonade";
+    "The journey of a thousand miles begins with a single step";
+    "You have to look through the rain to see the rainbow";
+    "Live every day like it's your last";
+    "Dance like nobody is watching";
+    "It takes more muscles to frown than it does to smile";
+    "If you can dream it, you can do it";
+    "Pain is weakness leaving the body";
+    "Time heals all wounds");
+
 // Host calls this after all answers are in
+// Tallies scores and displays answers for discussion
 showAnswer:{[]
     .quiz.blockAnswers:1b;
     question:.quiz.questions[.quiz.questionNumber];
-    answers:select from .quiz.answers where questionNumber=.quiz.questionNumber;
+    answers:select questionNumber, name, answer from .quiz.answers where questionNumber=.quiz.questionNumber;
     answers:update correct:question[`checkFunction][answer;question[`expAnswer]] from answers;
-    // Message for server and all contestants
-    -1 text:"\n" sv (
-        "\n\nCorrect answer:";
-        .Q.s question[`expAnswer];
-        "Contestant answers:";
-        .Q.s 2! `answer`contestants`correct# 0! select contestants:count i by answer, correct from answers);
-    exec neg[handle] @\: (-1;text) from .quiz.contestants;
-    // Personalised message for each contestant that answered
-    exec neg[handle] @' enlist[-1;] each {"\n" sv (
-        "Your answer:";
-        .Q.s x;
-        ("Better luck next time!";"Well done!") y)}'[answer;correct] from answers lj .quiz.contestants;
+    answers:answers lj 1! select name, streak from .quiz.answers where questionNumber=.quiz.questionNumber-1;
+    answers:update streak:correct+correct*0^streak from answers;
     `.quiz.answers upsert answers;
+    // Message for server and all contestants (temporarily reduce console size since answers might be big)
+    consoleSize:system "c";
+    system "c 100 100";
+    -1 text:"\n" sv (
+        "\n\nContestant answers:";
+        .Q.s select name, correct, answer from answers;
+        "Correct answer:";
+        .Q.s question[`expAnswer]);
+    exec neg[handle] @\: (-1;text) from .quiz.contestants;
+    system "c ", " " sv string consoleSize;
+    // Personalised message for each contestant that answered
+    exec neg[handle] @' enlist[-1;] each {
+        $[x;.quiz.streaks x-1;rand .quiz.motivators]
+        } each streak & count .quiz.streaks from answers ij .quiz.contestants;
     };
 
 // Can check this any time
 leaderboard:{[]
-    desc select score:sum correct by name from .quiz.answers ij .quiz.contestants
+    -1 text:"\n" sv (
+        "\n\nLEADERBOARD:";
+        .Q.s desc select score:sum correct by name from .quiz.answers where not null name);
+    exec neg[handle] @\: (-1;text) from .quiz.contestants;
     };
 
 // Restrict requests from non-host users

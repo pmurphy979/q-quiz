@@ -17,16 +17,12 @@ simpleCheck:{[answers;expAnswer]
     expAnswer ~/: answers
     };
 
-singleChoiceCheck:{[answers;expAnswer]
-    expAnswer ~/: upper answers
-    };
-
 multiChoiceCheck:{[answers;expAnswer]
-    expAnswer ~/: asc each distinct each upper answers
+    (asc distinct upper (),expAnswer) ~/: {asc distinct upper (),x} each answers
     };
 
 functionCheck:{[args;answers;expAnswer]
-    .[expAnswer;args] ~/: .[;args;()] each answers
+    .[expAnswer;args;::] ~/: .[;args;::] each answers
     };
 
 
@@ -62,7 +58,7 @@ q2: `text`answerTypes`expAnswer`checkFunction!(
         ";
     -11h;
     `B;
-    singleChoiceCheck);
+    multiChoiceCheck);
 
 
 
@@ -100,6 +96,6 @@ q4: `text`answerTypes`expAnswer`checkFunction!(
         ";
     100h;
     {("PSCFI";enlist csv) 0: x};
-    functionCheck[enlist `:/home/shared/trades.csv]);
+    functionCheck enlist `:/home/shared/trades.csv);
 
 
