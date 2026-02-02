@@ -80,7 +80,7 @@ args:
   expAnswer: Correct/model answer displayed by showAnswer and passed to checkFunction; can be any data type
   checkFunction: Lambda that takes two arguments:
       expAnswer
-      answers: list of answers given by contestants
+      answers: unkeyed table with columns `answer (contestant answers) and `handle (contestant handles, if IPC required)
     and should return a list of booleans of the same length as answers, representing correct/incorrect
 \
 askQuestion:{[args]
@@ -168,7 +168,7 @@ showAnswer:{[]
     .quiz.blockAnswers:1b;
     question:.quiz.questions[.quiz.questionNumber];
     answers:select questionNumber, name, answer from .quiz.answers where questionNumber=.quiz.questionNumber;
-    answers:update correct:question[`checkFunction][answer;question[`expAnswer]] from answers;
+    answers:update correct:question[`checkFunction][question[`expAnswer];answers lj .quiz.contestants] from answers;
     answers:answers lj 1! select name, streak from .quiz.answers where questionNumber=.quiz.questionNumber-1;
     answers:update streak:correct+correct*0^streak from answers;
     `.quiz.answers upsert answers;

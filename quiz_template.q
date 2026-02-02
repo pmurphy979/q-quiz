@@ -13,16 +13,16 @@ How to use:
 /////////////////////////// Pre-quiz setup ///////////////////////////
 
 
-simpleCheck:{[answers;expAnswer]
-    expAnswer ~/: answers
+simpleCheck:{[expAnswer;answers]
+    expAnswer ~/: answers[`answer]
     };
 
-multiChoiceCheck:{[answers;expAnswer]
-    (asc distinct upper (),expAnswer) ~/: {asc distinct upper (),x} each answers
+multiChoiceCheck:{[expAnswer;answers]
+    (asc distinct upper (),expAnswer) ~/: {asc distinct upper (),x} each answers[`answer]
     };
 
-functionCheck:{[args;answers;expAnswer]
-    .[expAnswer;args;::] ~/: .[;args;::] each answers
+functionCheck:{[args;expAnswer;answers]
+    .[expAnswer;args;::] ~/: .[;args;::] each answers[`answer]
     };
 
 
